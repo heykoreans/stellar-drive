@@ -917,6 +917,22 @@
   .challenge-card small { display: block; color: #fff; font-size: 15px; margin-top: 2px; }
   .challenge-card.hidden { display: none; }
   .go-note { margin-top: 8px; font-size: 12px; font-weight: 900; color: #ffeb3b; letter-spacing: 0.5px; }
+
+  /* v4: drone picker */
+  .menu-ship .hero-ship { width: 62px; height: 66px; }
+  .drone-row { display: flex; gap: 6px; justify-content: center; margin: 0 0 4px; }
+  .drone-btn {
+    font-family: inherit; cursor: pointer;
+    width: 92px; padding: 6px 4px 5px; border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05); border: 1.5px solid rgba(255, 255, 255, 0.18);
+    color: #cfe3ff; font-size: 10px; font-weight: 900; letter-spacing: 0.8px; line-height: 1.25;
+  }
+  .drone-btn canvas { display: block; width: 30px; height: 33px; margin: 0 auto 2px; }
+  .drone-btn small { display: block; font-size: 8.5px; font-weight: 700; letter-spacing: 0.2px; opacity: 0.75; }
+  .drone-btn.on { border-color: #4dd0ff; background: rgba(77, 208, 255, 0.16); color: #fff; box-shadow: 0 0 12px rgba(77, 208, 255, 0.35); }
+  .drone-btn.locked { opacity: 0.55; }
+  .drone-btn.locked canvas { filter: grayscale(1); }
+  .drone-note { font-size: 10px; color: #9fb8dd; margin: 0 0 10px; min-height: 13px; }
 </style>
 </head>
 <body>
@@ -1019,6 +1035,8 @@
       <span>🔥 Fill the fever gauge &nbsp;<b>▶</b>&nbsp; score ×2</span>
     </div>
     <p class="help-line help-keys" style="margin-bottom: 12px;"><span class="key">←</span><span class="key">→</span> move &nbsp; <span class="key">SPACE</span> beam &nbsp; <span class="key">P</span> pause</p>
+    <div class="drone-row" id="drone-row"></div>
+    <div class="drone-note" id="drone-note"></div>
     <div class="challenge-card hidden" id="menu-challenge"></div>
 
     <button class="btn" id="menu-play">🚀  LAUNCH MISSION</button>
@@ -1723,13 +1741,17 @@ function newState() {
     waveActive: false, waveTotal: 0, waveLeaked: 0, waveStreak: 0, wavesCleared: 0,
     targets: [], targetIdx: 0, passed: 0, passFx: null, beatChallenge: false,
     wavesSinceBoss: 0, wavesToBoss: 6, bossPending: 0,
+    // v4: hyper drive, bonus ship
+    hyperDelay: 0, hyperT: 0, hyperSpawn: 0, hyperPhase: Math.random() * 6,
+    ufo: null, ufoTimer: rand(14, 20),
   };
   for (let i = 0; i < cfg.pets; i++) {
     const offset = (i === 0) ? -32 : 32;
     s.pets.push({
       x: W/2 + offset, y: FH - 50,
       fireTimer: 0.5 + i * 0.2,
-      element: i === 0 ? 'frost' : 'bolt',
+      kind: droneKind(),
+      element: DRONES[droneKind()].el,
       offsetX: offset,
       // v0.8 additions
       disabled: 0,        // > 0 = pet disabled (hit timer in seconds)
@@ -1753,7 +1775,21 @@ function newState() {
 function rand(a, b) { return a + Math.random() * (b - a); }
 function dist2(ax, ay, bx, by) { const dx = ax-bx, dy = ay-by; return dx*dx + dy*dy; }
 
-function isInvuln() { return S.invuln > 0 || S.beamActive > 0; }
+function isInvuln() { return S.invuln > 0 || S.beamActive > 0 || S.hyperT > 0 || S.hyperDelay > 0; }
+
+// ---- Drones (the helper robot). Unlocked by crystals collected over all runs. ----
+const DRONES = {
+  blaster: { name: 'BLASTER', el: 'flame', need: 0,    desc: 'Shoots with you' },
+  magnet:  { name: 'MAGNET',  el: 'bolt',  need: 300,  desc: 'Pulls in crystals from far away' },
+  guard:   { name: 'GUARD',   el: 'frost', need: 1000, desc: 'Flies in front and blocks bullets' },
+};
+function lifetimeCrystals() { try { return parseInt(localStorage.getItem('stellar_crystals') || '0', 10) || 0; } catch (e) { return 0; } }
+function bankCrystals(n) { try { if (n > 0) localStorage.setItem('stellar_crystals', String(lifetimeCrystals() + n)); } catch (e) {} }
+function droneKind() {
+  let k = 'blaster';
+  try { k = localStorage.getItem('stellar_drone') || 'blaster'; } catch (e) {}
+  return DRONES[k] && lifetimeCrystals() >= DRONES[k].need ? k : 'blaster';
+}
 function isPlow() { return S.beamActive > 0; }
 
 function spawnParticles(x, y, color, count, speed = 120) {
@@ -2022,8 +2058,7 @@ function fire() {
 
 function petFire(pet) {
   // Pet element matches the player's current weapon — gives access to all 3 abilities
-  const el = S.weapon || pet.element;
-  pet.element = el; // sync for visual
+  const el = 'flame';
 
   const bullet = {
     x: pet.x, y: pet.y - 10, vy: -480, dmg: 1,
@@ -2370,8 +2405,8 @@ function update(dt) {
     }
 
     // Position follow
-    const petTargetX = S.ship.x + pet.offsetX;
-    const petTargetY = S.ship.y + 14;
+    const petTargetX = S.ship.x + (pet.kind === 'guard' ? 0 : pet.offsetX);
+    const petTargetY = S.ship.y + (pet.kind === 'guard' ? -34 : 14);
     pet.x += (petTargetX - pet.x) * Math.min(1, dt * 6);
     pet.y += (petTargetY - pet.y) * Math.min(1, dt * 6);
     pet.x = Math.max(12, Math.min(W - 12, pet.x));
@@ -2382,7 +2417,7 @@ function update(dt) {
     // Fire (rate scales with level: 0.45 → 0.36 → 0.28 → 0.22)
     pet.fireTimer -= dt;
     if (pet.fireTimer <= 0) {
-      petFire(pet);
+      if (pet.kind === 'blaster') petFire(pet);
       const baseRate = 0.45;
       const lvMul = [1.0, 0.80, 0.62, 0.48][pet.level] || 1.0;
       pet.fireTimer = baseRate * lvMul;
@@ -2405,10 +2440,10 @@ function update(dt) {
     }
 
     // Crystal magnet aura — crystals near pet drift toward ship
-    const magR = 50 + pet.level * 8;
+    const magR = pet.kind === 'magnet' ? 190 + pet.level * 15 : 50 + pet.level * 8;
     const magR2 = magR * magR;
     for (const p of S.pickups) {
-      if (p.type !== 'crystal') continue;
+      if (p.type !== 'crystal' && pet.kind !== 'magnet') continue;
       if (dist2(p.x, p.y, pet.x, pet.y) < magR2) {
         const dx = S.ship.x - p.x, dy = S.ship.y - p.y;
         const d = Math.sqrt(dx*dx + dy*dy) + 0.01;
@@ -2420,11 +2455,11 @@ function update(dt) {
     // Pet bullet collision — pet blocks enemy bullets
     for (let i = S.enemyBullets.length - 1; i >= 0; i--) {
       const eb = S.enemyBullets[i];
-      const r = (eb.r || 5) + 11; // pet radius ~9 + bullet radius
+      const r = (eb.r || 5) + (pet.kind === 'guard' ? 19 : 11); // pet radius + bullet radius
       if (dist2(eb.x, eb.y, pet.x, pet.y) < r * r) {
         // hit: destroy bullet, deactivate pet 2s
         S.enemyBullets.splice(i, 1);
-        pet.disabled = 2.0;
+        pet.disabled = pet.kind === 'guard' ? 0.7 : 2.0;
         spawnParticles(pet.x, pet.y, ELEMENTS[pet.element].color, 14, 160);
         spawnParticles(pet.x, pet.y, '#ff6b35', 10, 140);
         audio.beep({ type: 'square', f1: 400, f2: 100, dur: 0.12, vol: 0.15 });
@@ -2508,7 +2543,73 @@ function update(dt) {
   if (S.beamActive > 0) S.beamActive = Math.max(0, S.beamActive - dt);
 
   // stars
-  tickStars(dt, isPlow() ? 4 : 1);
+  tickStars(dt, S.hyperT > 0 ? 7 : isPlow() ? 4 : 1);
+
+  // HYPER DRIVE: after a boss falls, a few seconds of flat-out speed through a river of crystals
+  if (S.hyperDelay > 0) {
+    S.hyperDelay -= dt;
+    if (S.hyperDelay <= 0) {
+      S.hyperT = 5.5; S.hyperSpawn = 0;
+      S.asteroids.length = 0; S.enemyBullets.length = 0; S.ufo = null;
+      S.banner = { text: 'HYPER DRIVE', sub: 'GRAB THE CRYSTALS', color: '#7fe3ff', life: 1.8, max: 1.8 };
+      addRing(S.ship.x, S.ship.y, 240, '#7fe3ff', 0.6);
+      S.flash = 0.14;
+      audio.beamFire();
+    }
+  }
+  if (S.hyperT > 0) {
+    S.hyperT = Math.max(0, S.hyperT - dt);
+    S.distance += dt * 520;
+    S.waveTimer = 0.9;
+    S.hyperSpawn -= dt;
+    if (S.hyperSpawn <= 0 && S.hyperT > 0.9) {
+      S.hyperSpawn = 0.075;
+      const tt = 5.5 - S.hyperT;
+      const x = W / 2 + Math.sin(tt * 1.6 + S.hyperPhase) * 115 * Math.min(1, tt + 0.3);
+      S.pickups.push({ x, y: -12, vx: 0, vy: 330, type: 'crystal', value: 10, color: '#4dd0ff', size: 5 });
+    }
+    if (Math.random() < dt * 40) spawnParticles(S.ship.x + rand(-6, 6), S.ship.y + 22, '#7fe3ff', 1, 90);
+    if (S.hyperT <= 0) { S.invuln = Math.max(S.invuln, 1.2); S.stageBannerT = 0.2; }
+  }
+
+  // BONUS SHIP: a golden saucer crosses the top now and then. Shoot it down for a jackpot.
+  if (S.ufo) {
+    const u = S.ufo;
+    u.t += dt; u.x += u.vx * dt; u.y = 74 + Math.sin(u.t * 3) * 10;
+    if (u.hitFlash > 0) u.hitFlash -= dt;
+    if (u.x < -40 || u.x > W + 40) S.ufo = null;
+    else for (let j = S.bullets.length - 1; j >= 0; j--) {
+      const bl = S.bullets[j];
+      if (Math.abs(bl.x - u.x) < 22 && Math.abs(bl.y - u.y) < 13) {
+        S.bullets.splice(j, 1);
+        u.hp -= 1; u.hitFlash = 0.1;
+        audio.hit();
+        if (u.hp <= 0) {
+          const pts = 800 * (1 + S.bossesDefeated) * (S.feverT > 0 ? 2 : 1);
+          S.score += pts;
+          spawnPopup(u.x, u.y - 8, 'BONUS!', '#ffd23a', true);
+          spawnPopup(u.x, u.y + 14, '+' + pts.toLocaleString(), '#fff2b0', false);
+          dropCrystalShower(u.x, u.y, 10);
+          spawnPickup(u.x, u.y);
+          addBlast(u.x, u.y, 90, '#ffd23a'); addRing(u.x, u.y, 110, '#ffd23a', 0.45);
+          spawnParticles(u.x, u.y, '#ffd23a', 30, 300);
+          if (S.feverT <= 0) S.fever = Math.min(1, S.fever + 0.3);
+          S.shake = Math.max(S.shake, 0.2);
+          audio.explode(); audio.power();
+          S.ufo = null;
+          break;
+        }
+      }
+    }
+  } else if (!S.bossActive && S.bossPending <= 0 && S.hyperT <= 0 && S.hyperDelay <= 0) {
+    S.ufoTimer -= dt;
+    if (S.ufoTimer <= 0) {
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      S.ufo = { x: dir > 0 ? -30 : W + 30, y: 74, vx: dir * (95 + Math.min(60, S.distance / 150)), hp: 6 + S.bossesDefeated * 2, t: 0, hitFlash: 0 };
+      S.ufoTimer = rand(20, 30);
+      audio.beep({ type: 'sine', f1: 900, f2: 1500, dur: 0.25, vol: 0.1 });
+    }
+  }
 
   // bullets
   for (let i = S.bullets.length - 1; i >= 0; i--) {
@@ -2588,7 +2689,7 @@ function update(dt) {
       if (S.waveTimer <= 0) spawnWave();
     }
     // Asteroids only after 400m, less frequent
-    if (S.distance >= 600) {
+    if (S.distance >= 600 && S.hyperT <= 0 && S.hyperDelay <= 0) {
       S.asteroidTimer -= dt;
       if (S.asteroidTimer <= 0) {
         spawnAsteroid();
@@ -2796,7 +2897,8 @@ function update(dt) {
       p.vy += (dy/d) * 700 * dt;
     }
     if (p.y > H + 20 || p.x < -20 || p.x > W + 20) { S.pickups.splice(i, 1); continue; }
-    if (dist2(p.x, p.y, S.ship.x, S.ship.y) < (p.size + 14) * (p.size + 14)) {
+    const pickR = p.size + (S.hyperT > 0 ? 30 : 14);
+    if (dist2(p.x, p.y, S.ship.x, S.ship.y) < pickR * pickR) {
       collectPickup(p);
       S.pickups.splice(i, 1);
     }
@@ -3066,7 +3168,9 @@ function defeatBoss() {
   S.mines = [];
   S.orbs = [];
   S.banner = { text: 'BOSS DESTROYED', sub: '+' + bonus.toLocaleString(), color: '#ffeb3b', life: 2.0, max: 2.0 };
-  S.stageBannerT = 2.6;
+  S.stageBannerT = 0;
+  S.hyperDelay = 1.5;      // hyper drive starts when the wreck has blown up
+  S.waveTimer = 9;
   // new sector, new sky
   S.themePrev = S.themeIdx; S.themeIdx = S.bossesDefeated % THEMES.length; S.themeT = 0;
   document.getElementById('boss-name').classList.remove('visible');
@@ -3140,6 +3244,7 @@ function gameOver() {
   audio.bigExplode();
   audio.stopMusic();
   setTimeout(() => audio.gameOver(), 250);
+  bankCrystals(S.crystalCount); S.crystalCount = 0;
   setTimeout(() => showGameOver(), 1500);
 }
 
@@ -3727,7 +3832,7 @@ function render() {
   T = performance.now() / 1000;
   ctx.setTransform(RS, 0, 0, RS, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  const plow = S.beamActive > 0;
+  const plow = S.beamActive > 0 || S.hyperT > 0;
 
   // backdrop (not shaken)
   const ti = S.themeIdx % THEMES.length;
@@ -3754,7 +3859,7 @@ function render() {
   for (const st of S.stars) {
     const tw = 0.72 + 0.28 * Math.sin(T * 2.2 + st.tw);
     ctx.globalAlpha = st.alpha * tw;
-    ctx.fillStyle = plow ? '#d8b3ff' : st.c;
+    ctx.fillStyle = S.hyperT > 0 ? '#9be7ff' : plow ? '#d8b3ff' : st.c;
     if (st.vy > 96 || plow) {
       const len = st.vy * (plow ? 0.5 : 0.028);
       ctx.fillRect(st.x, st.y - len, st.size * 0.7, len + st.size);
@@ -3838,6 +3943,7 @@ function render() {
   for (const e of S.enemies) drawEnemy(e);
   for (const a of S.asteroids) if (a.state === 'falling') drawAsteroid(a);
   if (S.boss) drawBoss(S.boss);
+  if (S.ufo) drawUfo(S.ufo);
   drawMines();
 
   // enemy bullets — drawn above enemies so they are never hidden
@@ -4055,7 +4161,7 @@ function drawOverlays() {
 function drawShip() {
   if (S.gameOver || !S.live) return;
   const s = S.ship;
-  const boost = S.beamActive > 0 ? 2.4 : 1;
+  const boost = S.hyperT > 0 ? 3.2 : S.beamActive > 0 ? 2.4 : 1;
   const tilt = s.tilt || 0;
   // engine flames
   ctx.globalCompositeOperation = 'lighter';
@@ -4066,9 +4172,10 @@ function drawShip() {
   }
   if (S.beamActive > 0) blit(softSpr('#b985ff'), s.x, s.y, 1.5, 0, 0.8);
   if (S.feverT > 0) blit(softSpr('#ffd23a'), s.x, s.y, 1.3, 0, 0.7 + 0.2 * Math.sin(T * 12));
+  if (S.hyperT > 0) blit(softSpr('#7fe3ff'), s.x, s.y, 1.7, 0, 0.85);
   ctx.globalCompositeOperation = 'source-over';
 
-  const inv = S.invuln > 0 && S.beamActive <= 0;
+  const inv = S.invuln > 0 && S.beamActive <= 0 && S.hyperT <= 0;
   ctx.save();
   ctx.translate(s.x, s.y);
   ctx.rotate(tilt * 0.26);
@@ -4133,6 +4240,13 @@ function drawPet() {
     glowAt(glowSpr(ELEMENTS[p.element].glow), p.x, p.y + 12 + bob, 6, 9 + Math.sin(T * 30) * 2, 0.8);
     ctx.globalCompositeOperation = 'source-over';
     blit(petSpr(p.element), p.x, p.y + bob, 1);
+    if (p.kind === 'guard') {
+      ctx.strokeStyle = 'rgba(155,231,255,' + (0.6 + 0.3 * Math.sin(T * 6)) + ')'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y + bob, 17, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    } else if (p.kind === 'magnet') {
+      ctx.strokeStyle = 'rgba(255,235,59,' + (0.25 + 0.2 * Math.sin(T * 5)) + ')'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(p.x, p.y + bob, 15 + (T * 14) % 10, 0, TAU); ctx.stroke();
+    }
     if (p.level > 0) {
       ctx.fillStyle = '#ffeb3b';
       const totalW = (p.level - 1) * 5;
@@ -4205,6 +4319,33 @@ function drawBoss(b) {
       ctx.beginPath(); ctx.arc(orb.x, orb.y, 15, -Math.PI / 2, -Math.PI / 2 + TAU * (orb.hp / orb.maxHp)); ctx.stroke();
     }
   }
+}
+
+function ufoSpr() {
+  return spr('ufo', 64, 44, g => {
+    g.shadowColor = '#ffd23a'; g.shadowBlur = 10 * RS;
+    let gr = g.createLinearGradient(0, -4, 0, 10);
+    gr.addColorStop(0, '#fff2b0'); gr.addColorStop(1, '#c98a12');
+    g.fillStyle = gr; g.beginPath(); g.ellipse(0, 4, 24, 8, 0, 0, TAU); g.fill();
+    g.shadowBlur = 0;
+    g.strokeStyle = '#fffbe0'; g.lineWidth = 1.2; g.stroke();
+    gr = g.createLinearGradient(0, -12, 0, 2);
+    gr.addColorStop(0, '#bff0ff'); gr.addColorStop(1, '#2a6f9f');
+    g.fillStyle = gr; g.beginPath(); g.ellipse(0, -1, 11, 9, 0, Math.PI, TAU); g.fill();
+    g.strokeStyle = '#fffbe0'; g.lineWidth = 1; g.stroke();
+    g.fillStyle = '#7a4a00';
+    for (const x of [-15, -5, 5, 15]) { g.beginPath(); g.arc(x, 5.5, 1.8, 0, TAU); g.fill(); }
+  });
+}
+function drawUfo(u) {
+  ctx.globalCompositeOperation = 'lighter';
+  blit(softSpr('#ffd23a'), u.x, u.y, 1.2, 0, 0.6 + 0.25 * Math.sin(T * 8));
+  ctx.globalCompositeOperation = 'source-over';
+  const c = ufoSpr();
+  blit(c, u.x, u.y, 1, Math.sin(T * 4) * 0.08);
+  if (u.hitFlash > 0) blit(whiteOf('ufo', c), u.x, u.y, 1, 0, 0.8);
+  ctx.fillStyle = '#ffd23a'; ctx.font = '900 8px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText('BONUS', u.x, u.y - 16);
 }
 
 function drawMines() {
@@ -4544,8 +4685,34 @@ async function loadTargets(run) {
   S.targetIdx = idx;
 }
 
+function renderDrones() {
+  const row = document.getElementById('drone-row'), note = document.getElementById('drone-note');
+  const have = lifetimeCrystals(), cur = droneKind();
+  row.innerHTML = '';
+  for (const k of Object.keys(DRONES)) {
+    const d = DRONES[k], locked = have < d.need;
+    const btn = document.createElement('button');
+    btn.className = 'drone-btn' + (k === cur ? ' on' : '') + (locked ? ' locked' : '');
+    const cv = document.createElement('canvas'); cv.width = 108; cv.height = 120;
+    cv.getContext('2d').drawImage(spr('petmenu' + d.el, 36, 40, g => g.drawImage(petSpr(d.el), -18, -20, 36, 40), 3), 0, 0);
+    btn.appendChild(cv);
+    btn.appendChild(document.createTextNode(d.name));
+    const sm = document.createElement('small');
+    sm.textContent = locked ? '🔒 💎 ' + d.need.toLocaleString() : (k === cur ? 'IN USE' : 'TAP TO USE');
+    btn.appendChild(sm);
+    btn.addEventListener('click', () => {
+      if (locked) { note.textContent = d.name + ': ' + d.desc + '. Collect ' + (d.need - have).toLocaleString() + ' more crystals to unlock.'; return; }
+      try { localStorage.setItem('stellar_drone', k); } catch (e) {}
+      renderDrones();
+    });
+    row.appendChild(btn);
+  }
+  note.textContent = 'DRONE · ' + DRONES[cur].desc + '   💎 ' + have.toLocaleString();
+}
+
 async function showMenu() {
   wrapper.classList.remove('ingame');
+  renderDrones();
   const cc = document.getElementById('menu-challenge');
   if (challenge && !(profile && challenge.name === profile.name)) {
     cc.textContent = '⚔ ' + challenge.name + ' challenged you';
@@ -4961,7 +5128,7 @@ document.getElementById('pause-home').addEventListener('click', () => {
   audio.stopMusic();
   document.getElementById('pause-overlay').classList.remove('active');
   document.getElementById('pause-btn').classList.remove('visible');
-  if (S) { S.gameOver = true; S.banner = null; S.tip = null; }
+  if (S) { bankCrystals(S.crystalCount); S.crystalCount = 0; S.gameOver = true; S.banner = null; S.tip = null; }
   showMenu();
 });
 document.addEventListener('keydown', (e) => {
