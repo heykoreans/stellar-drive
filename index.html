@@ -1861,6 +1861,8 @@ function buildEnemy(x, y, element, sizeTier, dist) {
 // One wave at a time. Clear every ship in it for a bonus; the next wave comes right after.
 // Difficulty follows the number of waves faced, not the distance flown
 // (hyper drive adds thousands of metres and used to make enemies unbreakable).
+// Every boss beaten raises the score multiplier for the rest of the run
+function stageMul() { return 1 + 0.25 * S.bossesDefeated; }
 function effDist() {
   const w = S.waveSpawnedCount;
   return w <= 50 ? w * 120 : 6000 + (w - 50) * 25;
@@ -2135,7 +2137,7 @@ function damageEnemy(e, baseDmg, killerY, weaponEl) {
     if (dy < 80) proxMul = 5;
     else if (dy < 150) proxMul = 3;
     else if (dy < 250) proxMul = 2;
-    const scoreMul = ((S.powers.score > 0) ? 2 : 1) * (S.feverT > 0 ? 2 : 1);
+    const scoreMul = ((S.powers.score > 0) ? 2 : 1) * (S.feverT > 0 ? 2 : 1) * stageMul();
     if (S.feverT <= 0) S.fever = Math.min(1, S.fever + [0.03, 0.045, 0.06][e.sizeTier - 1]);
     const elemBonus = mul >= 2 ? 1.5 : 1;
     const earned = Math.round(e.pts * proxMul * scoreMul * elemBonus);
@@ -2908,7 +2910,7 @@ function update(dt) {
     if (S.waveLeaked === 0) {
       S.waveStreak++; S.wavesCleared++;
       const mult = Math.min(5, S.waveStreak);
-      const bonus = (150 + S.waveTotal * 40) * mult * (S.feverT > 0 ? 2 : 1);
+      const bonus = Math.round((150 + S.waveTotal * 40) * mult * (S.feverT > 0 ? 2 : 1) * stageMul());
       S.score += bonus;
       spawnPopup(W/2, FH/2 - 30, mult > 1 ? 'WAVE CLEAR ×' + mult : 'WAVE CLEAR!', '#4dd0ff', true);
       spawnPopup(W/2, FH/2, '+' + bonus.toLocaleString(), '#9be7ff', false);
@@ -2999,7 +3001,7 @@ function update(dt) {
         spawnParticles(e.x, e.y, '#ffffff', 8, 180);
         addBlast(e.x, e.y, e.size * 3, '#d8b3ff');
         S.kills++;
-        const earned = Math.round(e.pts * (S.powers.score > 0 ? 2 : 1) * (S.feverT > 0 ? 2 : 1));
+        const earned = Math.round(e.pts * (S.powers.score > 0 ? 2 : 1) * (S.feverT > 0 ? 2 : 1) * stageMul());
         S.score += earned;
         if (Math.random() < 0.4) spawnPickup(e.x, e.y);
         S.enemies.splice(i, 1);
@@ -4543,7 +4545,7 @@ function tickFx(dt) {
   if (S.stageBannerT > 0) {
     S.stageBannerT -= dt;
     if (S.stageBannerT <= 0 && !S.gameOver) {
-      S.banner = { text: 'STAGE ' + (S.bossesDefeated + 1), sub: 'HOSTILES AHEAD', color: '#4dd0ff', life: 2.2, max: 2.2 };
+      S.banner = { text: 'STAGE ' + (S.bossesDefeated + 1), sub: 'SCORE ×' + stageMul(), color: '#4dd0ff', life: 2.2, max: 2.2 };
     }
   }
 
