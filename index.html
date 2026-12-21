@@ -1743,6 +1743,7 @@ function newState() {
     wavesSinceBoss: 0, wavesToBoss: 6, bossPending: 0,
     // v4: hyper drive, bonus ship
     hyperDelay: 0, hyperT: 0, hyperSpawn: 0, hyperPhase: Math.random() * 6,
+    hyperMade: 0, hyperGot: 0, hyperJudge: false,
     ufo: null, ufoTimer: rand(14, 20),
   };
   for (let i = 0; i < cfg.pets; i++) {
@@ -2518,7 +2519,7 @@ function update(dt) {
       if (last.vs) S.beatChallenge = true;
     }
     if (last.vs) S.banner = { text: 'CHALLENGE WON!', sub: 'YOU BEAT ' + last.name, color: '#ffeb3b', life: 2.4, max: 2.4 };
-    else if (last.self) S.banner = { text: 'NEW BEST!', sub: 'KEEP GOING', color: '#4dd0ff', life: 2.0, max: 2.0 };
+    else if (last.self && !S.banner) S.banner = { text: 'NEW BEST!', sub: 'KEEP GOING', color: '#4dd0ff', life: 2.0, max: 2.0 };
     S.passFx = { name: last.name, self: !!last.self, life: 2.2, max: 2.2 };
     addRing(S.ship.x, S.ship.y, 150, '#ffeb3b', 0.5);
     audio.levelUp();
@@ -2550,6 +2551,7 @@ function update(dt) {
     S.hyperDelay -= dt;
     if (S.hyperDelay <= 0) {
       S.hyperT = 5.5; S.hyperSpawn = 0;
+      S.hyperMade = 0; S.hyperGot = 0; S.hyperJudge = true;
       S.asteroids.length = 0; S.enemyBullets.length = 0; S.ufo = null;
       S.banner = { text: 'HYPER DRIVE', sub: 'GRAB THE CRYSTALS', color: '#7fe3ff', life: 1.8, max: 1.8 };
       addRing(S.ship.x, S.ship.y, 240, '#7fe3ff', 0.6);
@@ -2566,10 +2568,39 @@ function update(dt) {
       S.hyperSpawn = 0.075;
       const tt = 5.5 - S.hyperT;
       const x = W / 2 + Math.sin(tt * 1.6 + S.hyperPhase) * 115 * Math.min(1, tt + 0.3);
-      S.pickups.push({ x, y: -12, vx: 0, vy: 330, type: 'crystal', value: 10, color: '#4dd0ff', size: 5 });
+      S.pickups.push({ x, y: -12, vx: 0, vy: 330, type: 'crystal', value: 10, color: '#4dd0ff', size: 5, hyper: true });
+      S.hyperMade++;
     }
     if (Math.random() < dt * 40) spawnParticles(S.ship.x + rand(-6, 6), S.ship.y + 22, '#7fe3ff', 1, 90);
-    if (S.hyperT <= 0) { S.invuln = Math.max(S.invuln, 1.2); S.stageBannerT = 0.2; }
+    if (S.hyperT <= 0) { S.invuln = Math.max(S.invuln, 2.2); }
+  }
+  // Hyper drive result: once the last crystal has gone by, pay out for how many were caught
+  if (S.hyperJudge && S.hyperT <= 0 && S.hyperDelay <= 0 && !S.pickups.some(p => p.hyper)) {
+    S.hyperJudge = false;
+    const rate = S.hyperMade > 0 ? S.hyperGot / S.hyperMade : 0;
+    const base = 1000 * S.bossesDefeated;
+    if (rate >= 0.999) {
+      const pts = base * 5;
+      S.score += pts;
+      S.beamCharge = S.beamMax;
+      if (S.feverT <= 0) S.fever = 1;
+      let heart = '';
+      if (S.lives < 3) { S.lives++; if (S.maxLives < S.lives) S.maxLives = S.lives; heart = '  ·  +1 ♥'; }
+      S.banner = { text: 'PERFECT!', sub: 'ALL ' + S.hyperMade + ' CRYSTALS  ·  +' + pts.toLocaleString() + heart, color: '#ffeb3b', life: 2.6, max: 2.6 };
+      addRing(S.ship.x, S.ship.y, 260, '#ffeb3b', 0.7);
+      spawnParticles(S.ship.x, S.ship.y, '#ffeb3b', 40, 340);
+      S.flash = 0.14;
+      audio.bossDown();
+    } else if (rate >= 0.8) {
+      const pts = base * 2;
+      S.score += pts;
+      S.beamCharge = S.beamMax;
+      S.banner = { text: 'GREAT RUN', sub: S.hyperGot + ' / ' + S.hyperMade + '  ·  +' + pts.toLocaleString() + '  ·  BEAM READY', color: '#7fe3ff', life: 2.2, max: 2.2 };
+      audio.levelUp();
+    } else {
+      S.banner = { text: S.hyperGot + ' / ' + S.hyperMade, sub: 'CATCH THEM ALL NEXT TIME', color: '#9fb8dd', life: 1.8, max: 1.8 };
+    }
+    S.stageBannerT = 2.4;
   }
 
   // BONUS SHIP: a golden saucer crosses the top now and then. Shoot it down for a jackpot.
@@ -2897,7 +2928,7 @@ function update(dt) {
       p.vy += (dy/d) * 700 * dt;
     }
     if (p.y > H + 20 || p.x < -20 || p.x > W + 20) { S.pickups.splice(i, 1); continue; }
-    const pickR = p.size + (S.hyperT > 0 ? 30 : 14);
+    const pickR = p.size + (p.hyper ? 36 : 14);
     if (dist2(p.x, p.y, S.ship.x, S.ship.y) < pickR * pickR) {
       collectPickup(p);
       S.pickups.splice(i, 1);
@@ -3181,6 +3212,7 @@ function collectPickup(p) {
   if (p.type === 'crystal') {
     S.score += 10 * (S.powers.score > 0 ? 2 : 1);
     S.crystalCount++;
+    if (p.hyper) S.hyperGot++;
     S.power++;
     const lv = weaponLevel();
     if (lv > S.wlevel) {
@@ -4088,6 +4120,14 @@ function drawOverlays() {
       ctx.fillStyle = '#ffeb3b'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillText(text, x + 11, 126.5);
       ctx.globalAlpha = 1; ctx.textBaseline = 'alphabetic';
+    }
+    if (S.hyperJudge && S.hyperMade > 0) {
+      ctx.textAlign = 'center'; ctx.font = '900 14px Nunito, sans-serif';
+      ctx.strokeStyle = 'rgba(4,8,32,0.85)'; ctx.lineWidth = 4;
+      const missed = S.hyperMade - S.hyperGot - S.pickups.filter(p => p.hyper).length;
+      const txt = '💎 ' + S.hyperGot + (missed > 0 ? '   ✕ ' + missed : '   PERFECT SO FAR');
+      ctx.strokeText(txt, W / 2, 104);
+      ctx.fillStyle = missed > 0 ? '#9fd8ff' : '#ffeb3b'; ctx.fillText(txt, W / 2, 104);
     }
     if (S.feverT > 0) { ctx.globalAlpha = 0.28 + 0.1 * Math.sin(T * 9); ctx.drawImage(vigSpr('#ffb400', 0.7), 0, 0, W, H); ctx.globalAlpha = 1; }
   }
