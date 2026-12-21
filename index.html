@@ -1858,9 +1858,15 @@ function buildEnemy(x, y, element, sizeTier, dist) {
 }
 
 // One wave at a time. Clear every ship in it for a bonus; the next wave comes right after.
+// Difficulty follows the number of waves faced, not the distance flown
+// (hyper drive adds thousands of metres and used to make enemies unbreakable).
+function effDist() {
+  const w = S.waveSpawnedCount;
+  return w <= 50 ? w * 120 : 6000 + (w - 50) * 25;
+}
 function spawnWave() {
   if (S.bossActive) return;
-  const d = S.distance;
+  const d = effDist();
   const waveId = ++S.waveSpawnedCount;
   const el = pickWaveElement();
   const tier = pickEnemySize(d);
@@ -1879,7 +1885,9 @@ function spawnWave() {
     const slots = [0, 1, 2, 3, 4];
     const gaps = d < 400 ? 1 : (Math.random() < 0.5 ? 1 : 0);
     for (let i = 0; i < gaps; i++) slots.splice(Math.floor(Math.random() * slots.length), 1);
-    for (const i of slots) add(col(i), -30, tier);
+    // a full row always has one weak ship, so there is always a way through
+    const weak = gaps === 0 && tier > 1 ? slots[Math.floor(Math.random() * slots.length)] : -1;
+    for (const i of slots) add(col(i), -30, i === weak ? 1 : tier);
   } else if (kind === 'vee') {
     const flip = Math.random() < 0.5;
     for (let i = 0; i < 5; i++) add(col(i), -30 - (flip ? 2 - Math.abs(i - 2) : Math.abs(i - 2)) * 34, Math.min(tier, 2));
@@ -1902,17 +1910,17 @@ function spawnWave() {
 
 function spawnAsteroid(opts = {}) {
   if (S.bossActive) return;
-  const big = opts.big || (S.distance > 2000 && Math.random() < 0.15);
+  const big = opts.big || (effDist() > 2000 && Math.random() < 0.15);
   const x = rand(30, W - 30);
   const r = big ? rand(34, 42) : rand(16, 24);
   S.asteroids.push({
     x, y: -60, targetX: x, r, vy: 0,
     state: 'warning',
-    warnT: big ? 1.4 : Math.max(0.7, 1.1 - S.distance / 6000),
+    warnT: big ? 1.4 : Math.max(0.7, 1.1 - effDist() / 6000),
     rotation: Math.random() * Math.PI,
     rotSpeed: rand(-2, 2),
     v: Math.floor(Math.random() * 3),
-    fallSpeed: (big ? 220 : 280) + Math.min(220, S.distance / 14),
+    fallSpeed: (big ? 220 : 280) + Math.min(220, effDist() / 14),
     big,
   });
 }
@@ -2238,7 +2246,7 @@ function bossExecutePattern(b) {
       const count = (enrage ? 4 : 2) + Math.floor(tier / 2);
       for (let i = 0; i < count; i++) {
         const x = (W / (count + 1)) * (i + 1);
-        S.enemies.push(buildEnemy(x, -20, b.element, 1, S.distance));
+        S.enemies.push(buildEnemy(x, -20, b.element, 1, effDist()));
       }
       audio.beep({ type: 'square', f1: 300, f2: 600, dur: 0.2, vol: 0.16 });
       b.fireTimer = (enrage ? 2.0 : 3.2) * timerMul;
@@ -2265,7 +2273,7 @@ function bossExecutePattern(b) {
       for (let i = 0; i < count; i++) {
         const x = rand(40, W - 40);
         const el = ['flame', 'frost', 'bolt'][Math.floor(Math.random() * 3)];
-        const e = buildEnemy(x, -20 - i * 14, el, 1, S.distance);
+        const e = buildEnemy(x, -20 - i * 14, el, 1, effDist());
         e.vy *= 1.15 + tier * 0.05;
         S.enemies.push(e);
       }
@@ -2380,7 +2388,7 @@ function update(dt) {
 
   // pet level-up check (distance-based)
   // Level 0 (start) → Lv1 at 1500m → Lv2 at 3500m → Lv3 at 6000m
-  const distNow = S.distance;
+  const distNow = effDist();
   const targetLv = distNow >= 6000 ? 3 : distNow >= 3500 ? 2 : distNow >= 1500 ? 1 : 0;
 
   // pets follow ship (multi-pet support)
@@ -2636,7 +2644,7 @@ function update(dt) {
     S.ufoTimer -= dt;
     if (S.ufoTimer <= 0) {
       const dir = Math.random() < 0.5 ? 1 : -1;
-      S.ufo = { x: dir > 0 ? -30 : W + 30, y: 74, vx: dir * (95 + Math.min(60, S.distance / 150)), hp: 6 + S.bossesDefeated * 2, t: 0, hitFlash: 0 };
+      S.ufo = { x: dir > 0 ? -30 : W + 30, y: 74, vx: dir * (95 + Math.min(60, effDist() / 150)), hp: 6 + S.bossesDefeated * 2, t: 0, hitFlash: 0 };
       S.ufoTimer = rand(20, 30);
       audio.beep({ type: 'sine', f1: 900, f2: 1500, dur: 0.25, vol: 0.1 });
     }
@@ -2720,19 +2728,19 @@ function update(dt) {
       if (S.waveTimer <= 0) spawnWave();
     }
     // Asteroids only after 400m, less frequent
-    if (S.distance >= 600 && S.hyperT <= 0 && S.hyperDelay <= 0) {
+    if (effDist() >= 600 && S.hyperT <= 0 && S.hyperDelay <= 0) {
       S.asteroidTimer -= dt;
       if (S.asteroidTimer <= 0) {
         spawnAsteroid();
         // Late-game: chance of 2-3 in burst
-        if (S.distance > 2500 && Math.random() < 0.35) {
+        if (effDist() > 2500 && Math.random() < 0.35) {
           setTimeout(() => { if (S && !S.gameOver && !S.bossActive) spawnAsteroid(); }, 250);
         }
-        if (S.distance > 5000 && Math.random() < 0.25) {
+        if (effDist() > 5000 && Math.random() < 0.25) {
           setTimeout(() => { if (S && !S.gameOver && !S.bossActive) spawnAsteroid(); }, 500);
         }
         // Faster spawn schedule
-        S.asteroidTimer = rand(Math.max(2.4, 4.6 - S.distance / 2200), Math.max(3.8, 6.5 - S.distance / 2200));
+        S.asteroidTimer = rand(Math.max(2.4, 4.6 - effDist() / 2200), Math.max(3.8, 6.5 - effDist() / 2200));
       } else if (S.asteroidTimer > 100) {
         S.asteroidTimer = rand(3.5, 5);
       }
