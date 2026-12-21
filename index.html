@@ -1933,12 +1933,14 @@ function startBossWarning() {
 function spawnBoss() {
   S.bossActive = true;
   S.bossWarning = 0;
+  // Every boss fight starts with at least half a beam
+  if (S.beamCharge < 50) { S.beamCharge = 50; spawnPopup(52, FH - 96, 'BEAM 50%', '#b985ff', false); }
   S.mines = [];
   S.orbs = [];
   const typeIdx = S.bossesDefeated % BOSS_TYPES.length;
   const def = BOSS_TYPES[typeIdx];
   const tier = Math.floor(S.bossesDefeated);
-  const hp = 70 + tier * 40 + typeIdx * 12;
+  const hp = 70 + tier * 30 + typeIdx * 10;
   const elList = ['flame', 'frost', 'bolt'];
   const element = elList[(S.bossesDefeated + typeIdx) % 3];
   S.boss = {
@@ -2012,6 +2014,12 @@ function activateBeam() {
   S.flash = 0.25;
   spawnPopup(S.ship.x, S.ship.y - 24, 'BEAM!', '#b985ff', true);
   addRing(S.ship.x, S.ship.y, 120, '#b985ff', 0.45);
+  // Panic button: every enemy shot and mine on screen is wiped out
+  for (const eb of S.enemyBullets) spawnParticles(eb.x, eb.y, '#d8b3ff', 3, 120);
+  for (const m of S.mines) { spawnParticles(m.x, m.y, m.color, 12, 200); addBlast(m.x, m.y, 50, '#d8b3ff'); }
+  if (S.enemyBullets.length || S.mines.length) addRing(S.ship.x, S.ship.y, 520, '#d8b3ff', 0.55);
+  S.enemyBullets.length = 0;
+  S.mines.length = 0;
   audio.beamFire();
 }
 
@@ -3098,6 +3106,7 @@ function updateBoss(dt) {
       const orbProtection = (b.typeIdx === 5 && aliveOrbs.length > 0) ? 0.15 : 1;
       const dmg = bul.dmg * mul * orbProtection;
       b.hp -= dmg;
+      if (S.beamActive <= 0) chargeBeam(0.35 * dmg);   // hitting the boss charges the beam
       b.hitFlash = mul >= 2 ? 0.15 : 0.08;
       if (orbProtection < 1) {
         spawnParticles(bul.x, bul.y, '#888', 4, 80);
