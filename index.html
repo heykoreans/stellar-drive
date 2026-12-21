@@ -1744,6 +1744,7 @@ function newState() {
     // v4: hyper drive, bonus ship
     hyperDelay: 0, hyperT: 0, hyperSpawn: 0, hyperPhase: Math.random() * 6,
     hyperMade: 0, hyperGot: 0, hyperJudge: false,
+    mark: null, marksOut: [],
     ufo: null, ufoTimer: rand(14, 20),
   };
   for (let i = 0; i < cfg.pets; i++) {
@@ -2537,10 +2538,29 @@ function update(dt) {
     if (last.vs) S.banner = { text: 'CHALLENGE WON!', sub: 'YOU BEAT ' + last.name, color: '#ffeb3b', life: 2.4, max: 2.4 };
     else if (last.self && !S.banner) S.banner = { text: 'NEW BEST!', sub: 'KEEP GOING', color: '#4dd0ff', life: 2.0, max: 2.0 };
     S.passFx = { name: last.name, self: !!last.self, life: 2.2, max: 2.2 };
+    // the flag you just flew past drops away behind the ship
+    const flag = (S.mark && S.mark.t === last) ? S.mark : { y: S.ship.y - 70, name: last.name, score: last.score, vs: last.vs, self: last.self };
+    flag.passed = true; S.marksOut.push(flag); S.mark = null;
     addRing(S.ship.x, S.ship.y, 150, '#ffeb3b', 0.5);
     audio.levelUp();
   }
   if (S.passFx) { S.passFx.life -= dt; if (S.passFx.life <= 0) S.passFx = null; }
+  // The next rival's flag comes into view as your score closes in on theirs
+  {
+    const tg = S.targets[S.targetIdx];
+    if (tg) {
+      const span = Math.max(1500, tg.score * 0.15), gap = tg.score - S.score;
+      if (gap < span) {
+        if (!S.mark || S.mark.t !== tg) S.mark = { t: tg, y: -30, name: tg.name, score: tg.score, vs: tg.vs, self: tg.self };
+        const ty = S.ship.y - 60 - (gap / span) * 400;
+        S.mark.y += (ty - S.mark.y) * Math.min(1, dt * 4);
+      } else if (S.mark) S.mark = null;
+    } else if (S.mark) S.mark = null;
+    for (let i = S.marksOut.length - 1; i >= 0; i--) {
+      S.marksOut[i].y += 320 * dt;
+      if (S.marksOut[i].y > H + 30) S.marksOut.splice(i, 1);
+    }
+  }
 
   // Combo decay
   if (S.comboTimer > 0) {
@@ -4033,6 +4053,7 @@ function render() {
   }
   ctx.globalCompositeOperation = 'source-over';
 
+  if (S.live && !S.gameOver) { if (S.mark) drawFlag(S.mark); for (const m of S.marksOut) drawFlag(m); }
   drawPet();
   drawShip();
   drawBeam();
@@ -4213,6 +4234,25 @@ function drawOverlays() {
     ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.38, S.flash * 1.3) + ')';
     ctx.fillRect(0, 0, W, H);
   }
+}
+
+// A rival's flag: the line where their score stands
+function drawFlag(m) {
+  const col = m.vs ? '#ffeb3b' : m.self ? '#4dd0ff' : '#ffffff';
+  const a = m.passed ? 0.55 : 0.9;
+  ctx.strokeStyle = hexA(col, a * 0.75); ctx.lineWidth = 1.5;
+  ctx.setLineDash([7, 6]); ctx.lineDashOffset = -T * 24;
+  ctx.beginPath(); ctx.moveTo(0, m.y); ctx.lineTo(W, m.y); ctx.stroke();
+  ctx.setLineDash([]);
+  const text = (m.passed ? '✓ ' : '⚑ ') + (m.self ? 'YOUR BEST' : m.name) + '  ' + m.score.toLocaleString();
+  ctx.font = '900 11px Nunito, sans-serif';
+  const tw = ctx.measureText(text).width + 16;
+  ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(4,8,32,0.88)'; rr(ctx, 8, m.y - 10, tw, 20, 10); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, 16, m.y + 0.5);
+  ctx.globalAlpha = 1; ctx.textBaseline = 'alphabetic';
 }
 
 function drawShip() {
