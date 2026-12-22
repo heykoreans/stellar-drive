@@ -1612,6 +1612,8 @@ function getCanvasX(clientX) {
 // Body-level pointer tracking — works anywhere on screen, not just inside the canvas.
 // Allows multi-touch: one finger drives the ship, another finger can tap BEAM/weapons.
 let activePointerId = null;
+let dragTouch = false, dragLastX = 0;
+const DRAG_GAIN = 1.5;
 
 function isUIElement(target) {
   if (!target) return false;
@@ -1626,13 +1628,41 @@ document.body.addEventListener('pointerdown', e => {
   e.preventDefault();
   activePointerId = e.pointerId;
   pointerActive = true;
-  pointerX = getCanvasX(e.clientX);
+  dragTouch = e.pointerType !== 'mouse';
+  if (dragTouch && S && S.ship) {
+    // Touch: the ship stays where it is and follows the finger's movement, a bit faster
+    // than the finger, so both edges are reachable without touching the screen edge.
+    dragLastX = e.clientX;
+    pointerX = S.ship.x;
+  } else {
+    pointerX = getCanvasX(e.clientX);
+  }
 }, { passive: false });
 
 document.body.addEventListener('pointermove', e => {
   if (e.pointerId !== activePointerId) return;
   e.preventDefault();
-  pointerX = getCanvasX(e.clientX);
+  if (dragTouch) {
+    const r = getCanvasRect();
+    // every sample the screen reported since the last frame, not just the newest
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+    const list = evs && evs.length ? evs : [e];
+    for (const ev of list) {
+      pointerX += (ev.clientX - dragLastX) * (W / r.width) * DRAG_GAIN;
+      dragLastX = ev.clientX;
+    }
+    pointerX = Math.max(16, Math.min(W - 16, pointerX));
+  } else {
+    pointerX = getCanvasX(e.clientX);
+  }
+}, { passive: false });
+
+// iPhone Safari: a drag that starts at the very edge of the screen is the "go back" gesture
+// and throws the player out of the mission. Claim those touches for the game.
+document.addEventListener('touchstart', e => {
+  if (!running) return;
+  const t = e.touches[0];
+  if (t && (t.clientX < 28 || t.clientX > window.innerWidth - 28) && !isUIElement(e.target)) e.preventDefault();
 }, { passive: false });
 
 document.body.addEventListener('pointerup', e => {
@@ -2383,13 +2413,9 @@ function update(dt) {
   if (dx !== 0) {
     S.ship.x += dx * 340 * moveMul * dt;
   } else if (pointerActive && pointerX !== null) {
+    // Follow the finger closely, with no dead zone, so small corrections register
     const diff = pointerX - S.ship.x;
-    const absDiff = Math.abs(diff);
-    if (absDiff > 2) {
-      // Fast direct follow for large movements, smooth for small adjustments
-      const speed = absDiff > 40 ? Math.min(1, dt * 28 * moveMul) : Math.min(1, dt * 18 * moveMul);
-      S.ship.x += diff * speed;
-    }
+    S.ship.x += diff * Math.min(1, dt * (dragTouch ? 42 : 30) * moveMul);
   }
   S.ship.x = Math.max(16, Math.min(W - 16, S.ship.x));
   // banking: the ship leans into its movement
@@ -3316,6 +3342,7 @@ function gameOver() {
   audio.stopMusic();
   setTimeout(() => audio.gameOver(), 250);
   bankCrystals(S.crystalCount); S.crystalCount = 0;
+  clearRun();
   setTimeout(() => showGameOver(), 1500);
 }
 
@@ -4749,6 +4776,49 @@ function hideAllScreens() {
     if (el) el.classList.add('hidden');
   });
 }
+// If the page is hidden, left or reloaded mid-mission, the run is kept and offered back paused.
+const SAVE_KEY = 'stellar_run_v1';
+function saveRun() {
+  try {
+    if (running && S && S.live && !S.gameOver) {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ t: Date.now(), who: profile ? profile.name : '', S }));
+    }
+  } catch (e) {}
+}
+function clearRun() { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} }
+function restoreRun() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) {}
+  clearRun();
+  if (!saved || !saved.S || !profile || saved.who !== profile.name) return false;
+  if (Date.now() - saved.t > 20 * 60 * 1000) return false;
+  try {
+    const st = Object.assign(newState(), saved.S);
+    if (!st.ship || !Array.isArray(st.enemies) || st.gameOver) return false;
+    st.nextBossAt = Infinity;
+    st.mark = null; st.marksOut = []; st.passFx = null; st.wreck = null;
+    st.shipCfg = newState().shipCfg;
+    st.particles = []; st.blasts = []; st.aoeRings = []; st.chains = []; st.popups = [];
+    S = st;
+  } catch (e) { return false; }
+  hideAllScreens();
+  for (const k in HUDC) delete HUDC[k];
+  wrapper.classList.add('ingame');
+  document.getElementById('pause-btn').classList.add('visible');
+  const bn = document.getElementById('boss-name'), bb = document.getElementById('boss-bar');
+  if (S.boss) {
+    document.getElementById('boss-name-text').textContent = (BOSS_TYPES[S.boss.typeIdx] || {}).name || 'BOSS';
+    bn.classList.add('visible'); bb.classList.add('visible');
+  } else { bn.classList.remove('visible'); bb.classList.remove('visible'); }
+  running = true; paused = false;
+  updateHUD(0.016);
+  render();
+  togglePause();          // comes back paused: RESUME continues the mission
+  audio.musicPlaying = true;
+  loadTargets(S);
+  return true;
+}
+
 // A challenge that arrived by link: ?vs=NAME&s=SCORE
 let challenge = null;
 function readChallenge() {
@@ -4916,6 +4986,7 @@ function escapeHtml(s) {
 }
 
 async function startGame() {
+  clearRun();
   hideAllScreens();
   audio.init();
   await audio.resume();
@@ -5218,7 +5289,11 @@ document.getElementById('menu-logout').addEventListener('click', async () => {
   }
 });
 document.getElementById('pause-btn').addEventListener('click', togglePause);
-document.getElementById('pause-resume').addEventListener('click', togglePause);
+document.getElementById('pause-resume').addEventListener('click', async () => {
+  // after a restore the sound engine has not been started yet
+  if (!audio.ctx) { audio.init(); await audio.resume(); }
+  togglePause();
+});
 document.getElementById('pause-home').addEventListener('click', () => {
   // Quit current game and return to menu
   paused = false;
@@ -5227,6 +5302,7 @@ document.getElementById('pause-home').addEventListener('click', () => {
   audio.stopMusic();
   document.getElementById('pause-overlay').classList.remove('active');
   document.getElementById('pause-btn').classList.remove('visible');
+  clearRun();
   if (S) { bankCrystals(S.crystalCount); S.crystalCount = 0; S.gameOver = true; S.banner = null; S.tip = null; }
   showMenu();
 });
@@ -5238,7 +5314,9 @@ document.addEventListener('keydown', (e) => {
 // Leaving the tab pauses the mission
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && running && !paused) togglePause();
+  if (document.hidden) saveRun();
 });
+window.addEventListener('pagehide', saveRun);
 // Soft click on menu buttons
 document.addEventListener('click', e => {
   if (e.target.closest && e.target.closest('.btn, .pause-btn, .lb-tab')) audio.ui();
@@ -5318,7 +5396,7 @@ async function boot() {
   lastT = performance.now();
   requestAnimationFrame(loop);
   profile = await loadProfile();
-  if (profile) showMenu();
+  if (profile) { if (!restoreRun()) showMenu(); }
   else showScreen('signup-screen');
 }
 boot();
